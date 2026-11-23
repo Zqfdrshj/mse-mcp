@@ -29,6 +29,8 @@ The installer copies the Python package to /opt/mse-mcp, installs it into a virt
 
 In ChatGPT Desktop, select Plugins > Add > Upload plugin archive, then choose dist/mse-mcp-plugin.zip.
 
+The portable `mcp.json` uses `cwd: ${PLUGIN_ROOT}` because plugin packages cannot declare a working directory outside their own root. The server itself is still executed from `/opt/mse-mcp/.venv/bin/mse-mcp` using `sudo -n`.
+
 Alternatively configure the server directly under Settings > MCP servers > Add server:
 
 - Name: mse-mcp

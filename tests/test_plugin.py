@@ -9,7 +9,7 @@ class PluginManifestTests(unittest.TestCase):
     def test_portable_plugin(self):
         manifest = json.loads((ROOT / "plugin.json").read_text())
         self.assertEqual(manifest["name"], "mse-mcp")
-        self.assertEqual(manifest["version"], "0.2.0")
+        self.assertEqual(manifest["version"], "0.2.1")
         self.assertIn("/plugin.schema.json", manifest["$schema"])
 
     def test_local_stdio_only(self):
@@ -18,6 +18,7 @@ class PluginManifestTests(unittest.TestCase):
         self.assertEqual(server["type"], "stdio")
         self.assertEqual(server["command"], "sudo")
         self.assertEqual(server["args"], ["-n", "/opt/mse-mcp/.venv/bin/mse-mcp"])
+        self.assertEqual(server["cwd"], "${PLUGIN_ROOT}")
         self.assertNotIn("url", server)
 
 

@@ -8,7 +8,7 @@
         "-n",
         "/opt/mse-mcp/.venv/bin/mse-mcp"
       ],
-      "cwd": "/opt/mse-mcp"
+      "cwd": "${PLUGIN_ROOT}"
     }
   }
 }
