@@ -1,0 +1,17 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "mse-mcp"
+version = "0.1.0"
+description = "Root-capable local MCP server for a disposable Debian development VM"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["mcp>=2.0,<3.0"]
+
+[project.scripts]
+mse-mcp = "mse_mcp.server:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mse_mcp"]

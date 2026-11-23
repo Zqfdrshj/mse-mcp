@@ -1,0 +1,114 @@
+"""Arbitrary shell execution and durable output for long-running commands.
+
+The MCP process must run as root if root execution is required. There is
+intentionally no command or filesystem allowlist; use only on a disposable VM.
+"""
+
+import os
+import shutil
+import signal
+import subprocess
+import tempfile
+import threading
+import time
+import uuid
+from pathlib import Path
+
+_JOBS: dict[str, tuple[subprocess.Popen, Path, float]] = {}
+_LOCK = threading.Lock()
+_LOG_DIR = Path(tempfile.gettempdir()) / "mse-mcp-jobs"
+
+
+def _shell() -> str:
+    return shutil.which("zsh") or shutil.which("sh") or "/bin/sh"
+
+
+def _cwd(cwd: str | None) -> str | None:
+    return str(Path(cwd).expanduser().absolute()) if cwd else None
+
+
+def _tail(file, max_bytes: int) -> tuple[str, bool]:
+    file.seek(0, os.SEEK_END)
+    size = file.tell()
+    file.seek(max(0, size - max_bytes))
+    return file.read().decode("utf-8", errors="replace"), size > max_bytes
+
+
+def execute_command(command: str, cwd: str | None = None, timeout_seconds: int = 30,
+                    max_output_bytes: int = 131072) -> dict:
+    """Execute an arbitrary shell command and return exit status and tail output."""
+    if not 1 <= timeout_seconds <= 100 or not 1 <= max_output_bytes <= 1048576:
+        raise ValueError("timeout_seconds must be 1..100; max_output_bytes 1..1048576")
+    started = time.monotonic()
+    with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+        proc = subprocess.Popen([_shell(), "-c", command], cwd=_cwd(cwd),
+                                stdout=stdout, stderr=stderr, start_new_session=True)
+        timed_out = False
+        try:
+            proc.wait(timeout=timeout_seconds)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+        stdout_text, stdout_truncated = _tail(stdout, max_output_bytes)
+        stderr_text, stderr_truncated = _tail(stderr, max_output_bytes)
+    return {"exit_code": proc.returncode, "timed_out": timed_out,
+            "duration_seconds": round(time.monotonic() - started, 3),
+            "stdout": stdout_text, "stderr": stderr_text,
+            "stdout_truncated": stdout_truncated,
+            "stderr_truncated": stderr_truncated}
+
+
+def start_process(command: str, cwd: str | None = None) -> dict:
+    """Start a long-running shell command, logging stdout and stderr for later reads."""
+    _LOG_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(_LOG_DIR, 0o700)
+    job_id = uuid.uuid4().hex
+    log_file = _LOG_DIR / f"{job_id}.log"
+    with log_file.open("xb") as log:
+        proc = subprocess.Popen([_shell(), "-c", command], cwd=_cwd(cwd),
+                                stdout=log, stderr=subprocess.STDOUT,
+                                start_new_session=True, stdin=subprocess.DEVNULL)
+    started = time.time()
+    with _LOCK:
+        _JOBS[job_id] = (proc, log_file, started)
+    return {"job_id": job_id, "pid": proc.pid, "started_at": started}
+
+
+def read_process(job_id: str, offset: int = 0, max_bytes: int = 131072) -> dict:
+    """Read new process output by byte offset and inspect its completion status."""
+    if offset < 0 or not 1 <= max_bytes <= 1048576:
+        raise ValueError("offset must be >= 0 and max_bytes between 1 and 1048576")
+    with _LOCK:
+        proc, log_file, started = _JOBS[job_id]
+    with log_file.open("rb") as stream:
+        stream.seek(offset)
+        content = stream.read(max_bytes)
+        size = os.fstat(stream.fileno()).st_size
+    exit_code = proc.poll()
+    return {"job_id": job_id, "pid": proc.pid, "started_at": started,
+            "running": exit_code is None, "exit_code": exit_code,
+            "offset": offset, "next_offset": offset + len(content),
+            "total_bytes": size, "more_output": offset + len(content) < size,
+            "output": content.decode("utf-8", errors="replace")}
+
+
+def terminate_process(job_id: str, force: bool = False) -> dict:
+    """Send SIGTERM or SIGKILL to a managed process group."""
+    with _LOCK:
+        proc, _, _ = _JOBS[job_id]
+    if proc.poll() is None:
+        os.killpg(proc.pid, signal.SIGKILL if force else signal.SIGTERM)
+    return {"job_id": job_id, "pid": proc.pid, "signal": "KILL" if force else "TERM"}
+
+
+def forget_process(job_id: str) -> dict:
+    """Forget a finished job and delete its saved output."""
+    with _LOCK:
+        proc, logfile, _ = _JOBS[job_id]
+        exit_code = proc.poll()
+        if exit_code is None:
+            raise ValueError("process is still running; terminate it first")
+        _JOBS.pop(job_id)
+    logfile.unlink(missing_ok=True)
+    return {"job_id": job_id, "exit_code": exit_code, "forgotten": True}
