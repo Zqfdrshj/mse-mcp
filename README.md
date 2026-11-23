@@ -1,64 +1,72 @@
 # mse-mcp
 
-Local, **root-capable** MCP tools for a disposable Debian development VM, connected to a normal ChatGPT conversation with OpenAI Secure MCP Tunnel.
-
-The MCP server uses **stdio**: it does not open any listening port. Only `tunnel-client` makes an outbound HTTPS connection. The command and filesystem tools have **no allowlist or permission sandbox**; every action runs with the privileges of this process (root when launched as below).
+Local MCP server for a disposable Debian VM with full root shell, files and process access. ChatGPT Desktop launches the server through STDIO: **no tunnel, HTTP port or OpenAI API key**.
 
 ## Tools
 
-- `system_info`: actual hostname, kernel, UID, root status.
-- `execute_command`: arbitrary shell command, exit status, stdout/stderr tail, configurable timeout (up to 100 s).
-- `start_process`, `read_process`, `terminate_process`, `forget_process`: managed long-running commands, output readable by byte offset. Useful for compilers.
-- `read_file`, `write_file`, `write_file_base64`: unrestricted text/binary filesystem access.
-- `list_directory`, `path_info`: filesystem inspection and metadata.
+- system_info: machine, UID and root status
+- execute_command: unrestricted shell commands
+- start_process, read_process, terminate_process, forget_process: long-running jobs
+- read_file, write_file, write_file_base64: unrestricted text/binary filesystem access
+- list_directory, path_info: inspect the filesystem
 
-Git, package management, service control and file deletion can be done through `execute_command`.
+## Installation on Debian
 
-## Install on Debian (as root)
-
-```sh
-apt update
-apt install -y git python3 python3-venv
-
-git clone --branch wip https://github.com/Zqfdrshj/mse-mcp.git /opt/mse-mcp
-cd /opt/mse-mcp
-python3 -m venv .venv
-.venv/bin/python -m pip install --upgrade pip
-.venv/bin/python -m pip install -e .
-
-# Check that this shell is root.
-id -u
-# Run unit tests (no MCP connection needed):
-PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -v
-```
-
-Install the official `tunnel-client` release from https://github.com/openai/tunnel-client/releases/latest or from https://platform.openai.com/settings/organization/tunnels . Verify `tunnel-client help quickstart` works. Create a tunnel for your intended ChatGPT workspace in Platform tunnel settings and note its `tunnel_...` ID.
-
-Use a **restricted runtime API key** with `Tunnels Read + Use`, not an administrator key. Keep the key out of Git and chat; set it in the local root shell using a secure environment variable named `CONTROL_PLANE_API_KEY`.
-
-Then, still as root:
+Run in the non-root user account that launches the desktop app. Private GitHub repositories require normal Git authentication.
 
 ```sh
-tunnel-client init \
-  --sample sample_mcp_stdio_local \
-  --profile mse-mcp \
-  --tunnel-id 'tunnel_REPLACE_ME' \
-  --mcp-command '/opt/mse-mcp/.venv/bin/mse-mcp'
-
-tunnel-client doctor --profile mse-mcp --explain
-tunnel-client run --profile mse-mcp
+sudo apt update
+sudo apt install -y git python3 python3-venv sudo
+git clone -b wip https://github.com/Zqfdrshj/mse-mcp.git
+cd mse-mcp
+sudo sh scripts/install-local.sh "$(id -un)"
+python3 scripts/build-plugin.py
 ```
 
-The client must remain running to service calls. Its admin interface and readiness endpoints appear at the local address shown in its output. A ready tunnel does not automatically mean the server tools have been discovered; check `/health/mcp` in the tunnel-client UI.
+The installer copies the Python package to /opt/mse-mcp, installs it into a virtual environment, and grants this desktop user passwordless sudo only for the server executable. That executable intentionally gives the assistant unrestricted root capabilities.
 
-In ChatGPT **Plugins → Add custom MCP server** select **Tunnel**, choose that same tunnel ID, name it `mse-mcp`, choose **No authentication** for this local server (the tunnel client itself is authenticated to the OpenAI control plane), create/install the plugin, then address it from a normal Chat conversation using `@mse-mcp`. First call `system_info` and confirm `is_root: true`.
+## Plugin installation
 
-## Boundaries
+In ChatGPT Desktop, select Plugins > Add > Upload plugin archive, then choose dist/mse-mcp-plugin.zip.
 
-- With root access, this is equivalent to granting shell access to the VM. Use only on the disposable machine, without secrets you want to protect.
-- Jobs are stored in the running MCP server process; a restart loses the job index. Log files live at `/tmp/mse-mcp-jobs/` (mode `0700`).
-- Long processes need `start_process` followed by `read_process`, since a single tunnel MCP request has a fixed timeout.
-- The ChatGPT client may still prompt for approval of destructive calls; this is independent of the server's root privileges.
-- stdout is reserved for the MCP protocol: do not add debug prints to the server startup.
+Alternatively configure the server directly under Settings > MCP servers > Add server:
 
-Official docs: https://developers.openai.com/api/docs/guides/secure-mcp-tunnels and https://github.com/openai/tunnel-client/blob/master/docs/end-user-guide.md .
+- Name: mse-mcp
+- Type: STDIO
+- Command: sudo
+- Arguments: -n /opt/mse-mcp/.venv/bin/mse-mcp
+- CWD: /opt/mse-mcp
+
+Equivalent configuration in ~/.codex/config.toml:
+
+```toml
+[mcp_servers.mse-mcp]
+command = "sudo"
+args = ["-n", "/opt/mse-mcp/.venv/bin/mse-mcp"]
+cwd = "/opt/mse-mcp"
+```
+
+After restarting the MCP server in the app, call system_info and check is_root=true.
+
+**Availability:** Local MCP plugins require desktop threads with local execution. Ordinary hosted Chat threads and web/mobile may not expose them. Plugin uploads and local MCP controls can differ by account and app version.
+
+## Update
+
+```sh
+git switch wip
+git pull --ff-only
+sudo sh scripts/install-local.sh "$(id -un)"
+python3 scripts/build-plugin.py
+```
+
+## Tests
+
+```sh
+PYTHONPATH=src python3 -m unittest discover -s tests -v
+```
+
+## Security
+
+Root MCP access is equivalent to giving the assistant a root shell. Only use on a disposable VM you control. No secrets you need to preserve should be stored there. MCP tool results and approved actions can become part of the ChatGPT conversation. MCP client-side approvals are still enforced. stdout is reserved for protocol messages; long-running job handles disappear when the server restarts.
+
+Documentation: https://learn.chatgpt.com/docs/extend/mcp and https://developers.openai.com/plugins/deploy/desktop-only

@@ -1,4 +1,4 @@
-"""mse-mcp stdio server for OpenAI Secure MCP Tunnel."""
+"""mse-mcp local STDIO server for ChatGPT Desktop."""
 
 import os
 import platform
@@ -10,7 +10,7 @@ from mse_mcp import commands, filesystem
 
 mcp = MCPServer(
     "mse-mcp",
-    version="0.1.0",
+    version="0.2.0",
     instructions=("Tools operate on the local Debian machine using the identity of the "
                   "mse-mcp process (normally root). Commands are unrestricted. "
                   "Use start_process/read_process for commands lasting more than 100 seconds. "

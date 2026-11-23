@@ -1,0 +1,14 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "mse-mcp": {
+      "type": "stdio",
+      "command": "sudo",
+      "args": [
+        "-n",
+        "/opt/mse-mcp/.venv/bin/mse-mcp"
+      ],
+      "cwd": "/opt/mse-mcp"
+    }
+  }
+}
