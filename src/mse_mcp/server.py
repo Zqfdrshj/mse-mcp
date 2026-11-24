@@ -1,4 +1,4 @@
-"""mse-mcp local STDIO server for ChatGPT Desktop."""
+"""mse-mcp stdio server for OpenAI Secure MCP Tunnel."""
 
 import os
 import platform
@@ -10,9 +10,9 @@ from mse_mcp import commands, filesystem
 
 mcp = MCPServer(
     "mse-mcp",
-    version="0.2.0",
-    instructions=("Tools operate on the local Debian machine using the identity of the "
-                  "mse-mcp process (normally root). Commands are unrestricted. "
+    version="0.3.0",
+    instructions=("Tools operate on the local machine using the identity of the "
+                  "dedicated non-root mse-mcp process. Unix permissions apply. "
                   "Use start_process/read_process for commands lasting more than 100 seconds. "
                   "Read and edit files in place and inspect results after mutations."),
 )
@@ -67,14 +67,14 @@ def read_file(path: str, offset: int = 0, max_bytes: int = 131072) -> dict:
 @mcp.tool()
 def write_file(path: str, content: str, append: bool = False,
                create_parents: bool = False) -> dict:
-    """Create, overwrite or append a UTF-8 file, including root-owned paths."""
+    """Create, overwrite or append a UTF-8 file, subject to Unix permissions."""
     return filesystem.write_file(path, content, append, create_parents)
 
 
 @mcp.tool()
 def write_file_base64(path: str, content_base64: str, append: bool = False,
                       create_parents: bool = False) -> dict:
-    """Create, overwrite or append binary content from base64, unrestricted path."""
+    """Create, overwrite or append binary content from base64, subject to Unix permissions."""
     return filesystem.write_file_base64(path, content_base64, append, create_parents)
 
 
@@ -91,8 +91,11 @@ def path_info(path: str) -> dict:
 
 
 def main() -> None:
-    if os.geteuid() != 0:
-        raise SystemExit("mse-mcp must be launched as root for full root access")
+    if os.getuid() == 0 or os.geteuid() == 0:
+        raise SystemExit("mse-mcp refuses to run as root")
+    os.umask(0o077)
+    for name in commands._SECRET_ENV:
+        os.environ.pop(name, None)
     mcp.run(transport="stdio")
 
 

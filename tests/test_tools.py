@@ -1,7 +1,9 @@
 import base64
+import os
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from mse_mcp import commands, filesystem
@@ -31,7 +33,9 @@ class ProcessTests(unittest.TestCase):
             self.assertEqual(result["exit_code"], 0)
             self.assertEqual(result["stdout"], "hello")
             self.assertEqual(result["stderr"], "error")
-            job = commands.start_process("printf started", cwd=temporary)
+            with patch.dict(os.environ, {"XDG_STATE_HOME": temporary}):
+                job = commands.start_process("printf started", cwd=temporary)
+            self.assertEqual((Path(temporary) / "mse-mcp/jobs").stat().st_mode & 0o777, 0o700)
             for _ in range(100):
                 result = commands.read_process(job["job_id"])
                 if not result["running"]:
@@ -41,6 +45,34 @@ class ProcessTests(unittest.TestCase):
             self.assertEqual(result["output"], "started")
             self.assertEqual(result["exit_code"], 0)
             self.assertTrue(commands.forget_process(job["job_id"])["forgotten"])
+
+
+    def test_command_stdin_and_secret_environment(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            with patch.dict(os.environ, {"CONTROL_PLANE_API_KEY": "dummy",
+                                         "OPENAI_API_KEY": "dummy",
+                                         "OPENAI_ADMIN_KEY": "dummy",
+                                         "CLOUDFLARED_TUNNEL_TOKEN": "dummy",
+                                         "XDG_STATE_HOME": temporary}):
+                command = 'if read -r line; then exit 1; fi; test -z "$CONTROL_PLANE_API_KEY$OPENAI_API_KEY$OPENAI_ADMIN_KEY$CLOUDFLARED_TUNNEL_TOKEN"'
+                self.assertEqual(commands.execute_command(command)["exit_code"], 0)
+                job = commands.start_process(command)
+                for _ in range(100):
+                    result = commands.read_process(job["job_id"])
+                    if not result["running"]:
+                        break
+                    time.sleep(0.01)
+                self.assertEqual(result["exit_code"], 0)
+                commands.forget_process(job["job_id"])
+
+    def test_reject_insecure_job_directory(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary) / "mse-mcp/jobs"
+            directory.mkdir(parents=True, mode=0o755)
+            directory.chmod(0o755)
+            with patch.dict(os.environ, {"XDG_STATE_HOME": temporary}):
+                with self.assertRaises(PermissionError):
+                    commands.start_process("true")
 
 
 if __name__ == "__main__":

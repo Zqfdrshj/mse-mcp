@@ -1,12 +1,12 @@
 """Arbitrary shell execution and durable output for long-running commands.
 
-The MCP process must run as root if root execution is required. There is
-intentionally no command or filesystem allowlist; use only on a disposable VM.
+Commands run with the dedicated non-root account and its Unix permissions.
 """
 
 import os
 import shutil
 import signal
+import stat
 import subprocess
 import tempfile
 import threading
@@ -16,7 +16,25 @@ from pathlib import Path
 
 _JOBS: dict[str, tuple[subprocess.Popen, Path, float]] = {}
 _LOCK = threading.Lock()
-_LOG_DIR = Path(tempfile.gettempdir()) / "mse-mcp-jobs"
+_SECRET_ENV = ("CONTROL_PLANE_API_KEY", "OPENAI_API_KEY", "OPENAI_ADMIN_KEY",
+               "CLOUDFLARED_TUNNEL_TOKEN")
+
+
+def _command_env() -> dict[str, str]:
+    return {key: value for key, value in os.environ.items() if key not in _SECRET_ENV}
+
+
+def _job_directory() -> Path:
+    state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+    if not state.is_absolute():
+        state = Path.home() / ".local/state"
+    directory = state / "mse-mcp" / "jobs"
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = directory.lstat()
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
+            or stat.S_IMODE(info.st_mode) != 0o700):
+        raise PermissionError("MCP job directory must be owned by the current user with mode 0700")
+    return directory
 
 
 def _shell() -> str:
@@ -42,7 +60,8 @@ def execute_command(command: str, cwd: str | None = None, timeout_seconds: int =
     started = time.monotonic()
     with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
         proc = subprocess.Popen([_shell(), "-c", command], cwd=_cwd(cwd),
-                                stdout=stdout, stderr=stderr, start_new_session=True)
+                                stdout=stdout, stderr=stderr, start_new_session=True,
+                                stdin=subprocess.DEVNULL, env=_command_env())
         timed_out = False
         try:
             proc.wait(timeout=timeout_seconds)
@@ -61,14 +80,14 @@ def execute_command(command: str, cwd: str | None = None, timeout_seconds: int =
 
 def start_process(command: str, cwd: str | None = None) -> dict:
     """Start a long-running shell command, logging stdout and stderr for later reads."""
-    _LOG_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
-    os.chmod(_LOG_DIR, 0o700)
+    directory = _job_directory()
     job_id = uuid.uuid4().hex
-    log_file = _LOG_DIR / f"{job_id}.log"
+    log_file = directory / f"{job_id}.log"
     with log_file.open("xb") as log:
         proc = subprocess.Popen([_shell(), "-c", command], cwd=_cwd(cwd),
                                 stdout=log, stderr=subprocess.STDOUT,
-                                start_new_session=True, stdin=subprocess.DEVNULL)
+                                start_new_session=True, stdin=subprocess.DEVNULL,
+                                env=_command_env())
     started = time.time()
     with _LOCK:
         _JOBS[job_id] = (proc, log_file, started)

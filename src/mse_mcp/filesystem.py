@@ -1,4 +1,4 @@
-"""Filesystem helpers; paths are intentionally unrestricted."""
+"""Filesystem helpers; access follows the process Unix permissions."""
 
 import base64
 import os
@@ -33,7 +33,7 @@ def read_file(path: str, offset: int = 0, max_bytes: int = 131072) -> dict:
 
 
 def write_file(path: str, content: str, append: bool = False, create_parents: bool = False) -> dict:
-    """Write UTF-8 text anywhere, optionally appending or creating parents."""
+    """Write UTF-8 text, optionally appending or creating parents."""
     target = _path(path)
     if create_parents:
         target.parent.mkdir(parents=True, exist_ok=True)
