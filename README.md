@@ -63,3 +63,36 @@ PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -v
 Restart the tunnel client after updating. If migrating from the former root-only installer, an administrator should remove the obsolete mse-mcp sudoers grant after verifying it is no longer needed. This package never modifies sudoers.
 
 Official docs: https://developers.openai.com/api/docs/guides/secure-mcp-tunnels and https://github.com/openai/tunnel-client/blob/master/docs/end-user-guide.md .
+
+
+## Security audit (enabled by default)
+
+The server writes UTC JSON Lines records under
+`$XDG_STATE_HOME/mse-mcp/audit` (default
+`~/.local/state/mse-mcp/audit`). One file per UTC day and server session;
+no automatic deletion. The directory is 0700 and files are 0600. Every record
+is appended and fsynced (including its directory). Audit failure before a tool
+call prevents its execution; a failure after execution can produce an error
+even if an operation already took effect. Do not blindly retry mutations.
+
+The audit covers server start/error/stop, all registered tool calls that reach
+their Python handler, tool parameters, completion/error, duration, process PID,
+job ID, exit status, timeouts and file-operation metadata. Managed process exit
+is recorded while the server remains alive. A call or process without a matching
+completion is an investigation lead, not proof of an attack. Invalid protocol
+messages, tool discovery, transport connections, caller identity and remote IP
+are not visible through these handlers and are not claimed as audited.
+
+Command text is recorded by default, capped at 32768 characters and suppressed
+when common credential markers are detected. Set
+`MSE_MCP_AUDIT_COMMANDS=0` to suppress all command text. Detection is heuristic:
+never pass secrets in command arguments. File payloads and command output are
+recorded as lengths only; error messages are omitted. Protect audit files as
+sensitive operational data and monitor disk usage. Each event includes a
+session ID, sequence, request correlation ID and SHA-256 link to the preceding
+event in the same session (including across midnight). The chain detects
+accidental corruption and supports forensic correlation; it is not a signature
+or a tamper-proof journal. A compromised account with arbitrary shell access can
+modify its own logs. For trustworthy evidence, collect these logs independently
+under a different security identity and enable OS-level execution auditing.
+Keep tunnel-client logs separately and correlate using UTC timestamps.

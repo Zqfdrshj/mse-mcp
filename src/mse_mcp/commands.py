@@ -14,6 +14,8 @@ import time
 import uuid
 from pathlib import Path
 
+from mse_mcp import audit
+
 _JOBS: dict[str, tuple[subprocess.Popen, Path, float]] = {}
 _LOCK = threading.Lock()
 _SECRET_ENV = ("CONTROL_PLANE_API_KEY", "OPENAI_API_KEY", "OPENAI_ADMIN_KEY",
@@ -62,6 +64,13 @@ def execute_command(command: str, cwd: str | None = None, timeout_seconds: int =
         proc = subprocess.Popen([_shell(), "-c", command], cwd=_cwd(cwd),
                                 stdout=stdout, stderr=stderr, start_new_session=True,
                                 stdin=subprocess.DEVNULL, env=_command_env())
+        try:
+            audit.emit("process.spawn", child_pid=proc.pid, mode="execute")
+        except BaseException:
+            if proc.poll() is None:
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+            raise
         timed_out = False
         try:
             proc.wait(timeout=timeout_seconds)
@@ -69,6 +78,8 @@ def execute_command(command: str, cwd: str | None = None, timeout_seconds: int =
             timed_out = True
             os.killpg(proc.pid, signal.SIGKILL)
             proc.wait()
+        audit.emit("process.exit", child_pid=proc.pid, exit_code=proc.returncode,
+                   timed_out=timed_out, mode="execute")
         stdout_text, stdout_truncated = _tail(stdout, max_output_bytes)
         stderr_text, stderr_truncated = _tail(stderr, max_output_bytes)
     return {"exit_code": proc.returncode, "timed_out": timed_out,
@@ -89,8 +100,24 @@ def start_process(command: str, cwd: str | None = None) -> dict:
                                 start_new_session=True, stdin=subprocess.DEVNULL,
                                 env=_command_env())
     started = time.time()
+    try:
+        audit.emit("process.spawn", child_pid=proc.pid, job_id=job_id, mode="managed")
+    except BaseException:
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
+        raise
     with _LOCK:
         _JOBS[job_id] = (proc, log_file, started)
+    def observe_exit():
+        code = proc.wait()
+        try:
+            audit.emit("process.exit", call_id=launch_call_id, child_pid=proc.pid,
+                       job_id=job_id, exit_code=code, mode="managed")
+        except OSError:
+            pass  # emit already reports audit failure on stderr.
+    launch_call_id = audit.call_id()
+    threading.Thread(target=observe_exit, name="mse-mcp-job-audit", daemon=True).start()
     return {"job_id": job_id, "pid": proc.pid, "started_at": started}
 
 
