@@ -67,7 +67,7 @@ Official docs: https://developers.openai.com/api/docs/guides/secure-mcp-tunnels 
 
 ## Security audit (enabled by default)
 
-The server writes UTC JSON Lines records under
+For standalone library tests only, the local audit backend writes UTC JSON Lines records under
 `$XDG_STATE_HOME/mse-mcp/audit` (default
 `~/.local/state/mse-mcp/audit`). One file per UTC day and server session;
 no automatic deletion. The directory is 0700 and files are 0600. Every record
@@ -96,3 +96,31 @@ or a tamper-proof journal. A compromised account with arbitrary shell access can
 modify its own logs. For trustworthy evidence, collect these logs independently
 under a different security identity and enable OS-level execution auditing.
 Keep tunnel-client logs separately and correlate using UTC timestamps.
+
+
+### Protected collector (required for the production STDIO server)
+
+From this version the server requires a root-owned Unix socket collector; there
+is no fallback to account-owned audit files. The administrator must install
+the standalone collector from a trusted, separately verified checkout, not a
+script that remains writable by the development account. On Mouse Linux,
+install the supplied Serman service. The service uses only the Python standard
+library; it runs independently of the tunnel and never executes submitted data.
+
+The collector stores daily records in /var/log/mse-mcp-audit (root:root 0700,
+files 0600), and exposes /run/mse-mcp-audit/submit.sock (root-owned, group
+chatgpt, mode 0660). It checks kernel peer credentials and accepts only the
+chatgpt UID. Every entry includes a collector-side UTC timestamp and peer
+PID/UID/GID, plus the submitted event. The sender verifies the collector UID
+and requires an acknowledgement after fsync. If the service is unavailable,
+a new production MCP server will refuse to start and tool invocations fail
+closed before execution.
+
+The root-owned records cannot be changed or removed by the unprivileged MCP
+account. This does not prove completeness or authenticity of client-supplied
+fields: arbitrary code with that UID can submit fabricated events, and
+compromise of the client or root can defeat the overall audit. Use independent
+kernel/transport auditing and off-host backups for stronger guarantees. The
+collector does not receive tunnel-client transport logs; preserve those
+separately. Existing account-owned logs are not retroactively authenticated.
+Monitor log disk usage; the collector does not automatically delete records.

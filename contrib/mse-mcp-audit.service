@@ -1,0 +1,10 @@
+Type=simple
+Exec=/usr/bin/python3 -I /usr/libexec/mse-mcp/audit_collector.py
+Ready=command
+ReadyCommand=/usr/bin/test -S /run/mse-mcp-audit/submit.sock
+ReadyInterval=1
+StartTimeout=20
+Restart=always
+RestartDelay=2
+RestartLimit=5
+RestartWindow=60

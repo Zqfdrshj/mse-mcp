@@ -8,6 +8,8 @@ import json
 import os
 import re
 import stat
+import socket
+import struct
 import sys
 import threading
 import time
@@ -19,6 +21,7 @@ _CALL = contextvars.ContextVar("audit_call", default=None)
 _LOCK = threading.Lock()
 _SEQUENCE = 0
 _PREVIOUS = None
+_PROTECTED = False
 _SECRET = re.compile(r"(?i)(password|passwd|passphrase|secret|token|credential|api[-_ ]?key|authorization|bearer|private[-_ ]?key|cookie|-----BEGIN|://[^/\s]+:[^@\s]+@|\bsk-[a-z0-9_-]+)")
 _LIMIT = 32768
 _METADATA = frozenset(("path", "cwd", "offset", "max_bytes", "max_entries",
@@ -120,7 +123,10 @@ def emit(event, *, call_id=None, **fields):
         # One file per process session/day: no inter-process line interleaving.
         filename = f"{now.date()}-{_SESSION}.jsonl"
         try:
-            _append(_directory(), filename, line)
+            if _PROTECTED:
+                _send_protected(line)
+            else:
+                _append(_directory(), filename, line)
         except OSError as exc:
             print(f"mse-mcp audit failure: {type(exc).__name__}", file=sys.stderr, flush=True)
             raise
@@ -152,3 +158,21 @@ def audited(func):
         finally:
             _CALL.reset(token)
     return wrapper
+
+def enable_protected_sink():
+    global _PROTECTED
+    _PROTECTED = True
+
+def _send_protected(line, path="/run/mse-mcp-audit/submit.sock", expected_uid=0):
+    if not 0 < len(line) <= 262144:
+        raise ValueError("audit record too large")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+        conn.settimeout(5)
+        conn.connect(path)
+        _, uid, _ = struct.unpack("3i", conn.getsockopt(
+            socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))
+        if uid != expected_uid:
+            raise PermissionError("audit collector has an unexpected UID")
+        conn.sendall(struct.pack("!I", len(line)) + line)
+        if conn.recv(1) != b"\x01":
+            raise OSError("audit collector did not acknowledge durable storage")

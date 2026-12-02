@@ -107,6 +107,7 @@ def main() -> None:
     os.umask(0o077)
     for name in commands._SECRET_ENV:
         os.environ.pop(name, None)
+    audit.enable_protected_sink()
     audit.emit("server.start", transport="stdio", hostname=platform.node(), version="0.3.0")
     try:
         mcp.run(transport="stdio")
