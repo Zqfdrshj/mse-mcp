@@ -1,6 +1,6 @@
 # mse-mcp
 
-Non-root MCP tools for a dedicated development account, using the official OpenAI Secure MCP Tunnel. The server uses STDIO; it opens no listening port. The tunnel client owns the outbound HTTPS connection.
+MCP tools for Linux and Windows, using the official OpenAI Secure MCP Tunnel. The server uses STDIO; it opens no listening port. The tunnel client owns the outbound HTTPS connection.
 
 ## Linux installation
 
@@ -49,7 +49,7 @@ Keep the client running. Its local health interface should report readiness and 
 
 ## Boundaries
 
-The server rejects real or effective UID 0. Commands and file operations follow Unix permissions; the account must not have privileged group memberships or writable privileged service files. The server and its command children remove known OpenAI tunnel key environment variables to avoid accidental inheritance, but this does not isolate secrets from arbitrary code or file access under the same UID. STDIO is reserved for MCP; command stdin is disconnected. Job logs live in a private 0700 directory under XDG_STATE_HOME/mse-mcp/jobs (default ~/.local/state/mse-mcp/jobs). A restart loses the in-memory job registry. Long-running jobs are not automatically recovered. Use separate resource limits or quotas if this account shares a production host.
+On Linux, the server rejects real or effective UID 0. Commands and file operations follow Unix permissions; the account must not have privileged group memberships or writable privileged service files. The server and its command children remove known OpenAI tunnel key environment variables to avoid accidental inheritance, but this does not isolate secrets from arbitrary code or file access under the same UID. STDIO is reserved for MCP; command stdin is disconnected. Job logs live in a private 0700 directory under XDG_STATE_HOME/mse-mcp/jobs (default ~/.local/state/mse-mcp/jobs). A restart loses the in-memory job registry. Long-running jobs are not automatically recovered. Use separate resource limits or quotas if this account shares a production host.
 
 ## Update
 
@@ -67,7 +67,7 @@ Official docs: https://developers.openai.com/api/docs/guides/secure-mcp-tunnels 
 
 ## Security audit (enabled by default)
 
-For standalone library tests only, the local audit backend writes UTC JSON Lines records under
+On Linux, for standalone library tests only, the local audit backend writes UTC JSON Lines records under
 `$XDG_STATE_HOME/mse-mcp/audit` (default
 `~/.local/state/mse-mcp/audit`). One file per UTC day and server session;
 no automatic deletion. The directory is 0700 and files are 0600. Every record
@@ -98,9 +98,9 @@ under a different security identity and enable OS-level execution auditing.
 Keep tunnel-client logs separately and correlate using UTC timestamps.
 
 
-### Protected collector (required for the production STDIO server)
+### Protected collector (required for the Linux production STDIO server)
 
-From this version the server requires a root-owned Unix socket collector; there
+On Linux the production server requires a root-owned Unix socket collector; there
 is no fallback to account-owned audit files. The administrator must install
 the standalone collector from a trusted, separately verified checkout, not a
 script that remains writable by the development account. On Mouse Linux,
@@ -127,77 +127,49 @@ Monitor log disk usage; the collector does not automatically delete records.
 
 ## Windows 10 / 11 (native)
 
-Use 64-bit CPython 3.11+, Git, NTFS and the official Windows tunnel-client.
-The Windows dependency pywin32 is installed automatically. Reuse the existing
-tunnel ID and restricted runtime key; stop the old client first.
-The MCP server must run under a dedicated standard Windows user (e.g. chatgpt).
-Administrator membership, even with a UAC-filtered token, is rejected.
+Use 64-bit CPython 3.11+ and the official Windows tunnel-client. The
+Windows dependency pywin32 is installed automatically. Reuse the existing
+tunnel ID and restricted runtime key; stop the old client using that ID first.
+No separate user, administrator collector, service, or protected installation
+directory is required. The MCP server runs with the privileges of the Windows
+account that starts tunnel-client. An elevated session grants its tools
+administrator privileges; use an ordinary session unless elevation is needed.
 
-### 1. Install and start the independent collector
+### Install and start
 
-In an elevated PowerShell, create the dedicated account if absent:
+From the existing mse-mcp checkout on the wip branch, in PowerShell:
+
 ```powershell
-New-LocalUser -Name "chatgpt" -Password (Read-Host "Account password" -AsSecureString)
-```
-
-Use an administrator-controlled Python installation, Git executable and a
-separate verified checkout in a directory writable only by administrators.
-Never execute the privileged collector from a checkout or environment writable
-by the MCP account. In the elevated PowerShell:
-```powershell
-$collector = Join-Path $env:ProgramFiles "mse-mcp-audit"
-git clone --branch wip https://github.com/Zqfdrshj/mse-mcp.git $collector
-py -3 -m venv "$collector\.venv"
-& "$collector\.venv\Scripts\python.exe" -m pip install $collector
-& "$collector\.venv\Scripts\mse-mcp-audit-windows.exe" --account "$env:COMPUTERNAME\chatgpt"
-```
-
-Keep that process running. The collector accepts only the configured
-non-administrator SID on a local named pipe, verifies the client token,
-and acknowledges records only after FlushFileBuffers. The pipe and audit
-directory are owned by Administrators; the MCP account has no log access.
-The pipe excludes remote clients and grants the client no right to create
-server instances. The MCP server refuses to run without this collector.
-An administrator can inspect daily UTC JSONL files in
-%ProgramData%\mse-mcp-audit. Windows flushes each file before acknowledging;
-the POSIX directory-fsync guarantee does not apply on Windows.
-
-### 2. Install mse-mcp under the standard account
-
-Open a PowerShell as the dedicated standard account (sign in or use runas).
-Do not use the elevated collector terminal.
-```powershell
-Set-Location $HOME
-git clone --branch wip https://github.com/Zqfdrshj/mse-mcp.git
-Set-Location mse-mcp
-py -3 -m venv .venv
+git pull --ff-only
+python -m venv .venv
 & .\.venv\Scripts\python.exe -m pip install -e .
-$env:PYTHONPATH = "src"
 & .\.venv\Scripts\python.exe -m unittest discover -s tests -v
-Remove-Item Env:PYTHONPATH
 ```
 
-### 3. Start the existing tunnel
+The venv creation can be skipped if it already exists. With tunnel-client
+already installed and accessible on PATH, set the existing restricted runtime
+credentials locally and start the client from the same checkout:
 
-Install the official Windows tunnel-client executable in a trusted location
-on PATH, set CONTROL_PLANE_API_KEY to the existing restricted runtime key
-locally, then run:
 ```powershell
-$env:TUNNEL_ID = "YOUR_EXISTING_TUNNEL_ID"
-tunnel-client run --control-plane.tunnel-id $env:TUNNEL_ID --mcp.command "command=$PWD\.venv\Scripts\mse-mcp.exe,channel=main"
+$env:CONTROL_PLANE_API_KEY = "YOUR_EXISTING_RUNTIME_KEY"
+$env:CONTROL_PLANE_TUNNEL_ID = "YOUR_EXISTING_TUNNEL_ID"
+tunnel-client.exe run --mcp.command "command=./.venv/Scripts/mse-mcp.exe,channel=main"
 ```
 
-If the checkout path contains spaces, quote the executable inside the command
-mapping according to the installed tunnel-client version. First call system_info
-and verify the machine, SID and is_admin=false. No new tunnel or plugin is needed.
+The tunnel client starts mse-mcp itself. No additional process is required.
+Check system_info to verify the hostname and privileges.
+
+### Windows audit and process behavior
 
 Windows commands use Windows PowerShell with no profile, disconnected stdin,
 and a native Job Object. Both terminate modes force termination on Windows;
 closing the job also terminates surviving descendants. Linux retains the
 original SIGTERM/SIGKILL behavior. A Windows filesystem result uses null for
 Unix-only mode/UID/GID, and path_info reports the owner SID for ordinary paths.
-Job output and standalone library test audit logs are in the user's local
-application data directory (or XDG_STATE_HOME if explicitly set). Production
-audit records always use the independent collector. The runtime key is still
-accessible to arbitrary commands under the same Windows account; an independent
-credential boundary is needed if this must be prevented.
+Job output and audit records are stored in the user's local application data
+directory (or XDG_STATE_HOME if explicitly set), under mse-mcp/jobs and
+mse-mcp/audit. Audit records are flushed to disk before completion. They are
+not isolated from the account executing MCP and can be altered or removed by
+that account. The separate Linux collector is unchanged. Known tunnel key
+environment variables are removed before command execution; this does not
+protect credentials from arbitrary commands running with the same account.

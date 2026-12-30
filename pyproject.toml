@@ -5,14 +5,13 @@ build-backend = "hatchling.build"
 [project]
 name = "mse-mcp"
 version = "0.3.0"
-description = "Non-root STDIO MCP server for OpenAI Secure MCP Tunnel"
+description = "STDIO MCP server for OpenAI Secure MCP Tunnel"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = ["mcp>=2.0,<3.0", "pywin32>=306; sys_platform == 'win32'"]
 
 [project.scripts]
 mse-mcp = "mse_mcp.server:main"
-mse-mcp-audit-windows = "mse_mcp.windows_audit:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/mse_mcp"]

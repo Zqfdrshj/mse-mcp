@@ -15,7 +15,7 @@ mcp = MCPServer(
     "mse-mcp",
     version="0.3.0",
     instructions=("Tools operate on the local machine using the identity of the "
-                  "dedicated unprivileged mse-mcp process. Operating-system permissions apply. "
+                  "mse-mcp process. Operating-system permissions apply. "
                   "Use start_process/read_process for commands lasting more than 100 seconds. "
                   "Read and edit files in place and inspect results after mutations."),
 )
@@ -111,16 +111,13 @@ def path_info(path: str) -> dict:
 
 
 def main() -> None:
-    if os.name == "nt":
-        if windows.privileged():
-            raise SystemExit("mse-mcp requires a dedicated standard Windows account, not an administrator")
-    else:
+    if os.name != "nt":
         if os.getuid() == 0 or os.geteuid() == 0:
             raise SystemExit("mse-mcp refuses to run as root")
         os.umask(0o077)
+        audit.enable_protected_sink()
     for name in commands._SECRET_ENV:
         os.environ.pop(name, None)
-    audit.enable_protected_sink()
     audit.emit("server.start", transport="stdio", hostname=platform.node(), version="0.3.0")
     try:
         mcp.run(transport="stdio")

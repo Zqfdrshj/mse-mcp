@@ -17,7 +17,7 @@ import uuid
 from pathlib import Path
 
 if os.name == "nt":
-    from mse_mcp import windows, windows_audit
+    from mse_mcp import windows
 
 _SESSION = uuid.uuid4().hex
 _CALL = contextvars.ContextVar("audit_call", default=None)
@@ -179,12 +179,11 @@ def audited(func):
 
 def enable_protected_sink():
     global _PROTECTED
+    if os.name == "nt":
+        raise OSError("the protected audit collector is Linux-only")
     _PROTECTED = True
 
 def _send_protected(line, path="/run/mse-mcp-audit/submit.sock", expected_uid=0):
-    if os.name == "nt":
-        windows_audit.send(line)
-        return
     if not 0 < len(line) <= 262144:
         raise ValueError("audit record too large")
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:

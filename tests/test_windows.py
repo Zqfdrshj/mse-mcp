@@ -1,8 +1,8 @@
 import os
-import struct
-import threading
+import json
+import tempfile
 import unittest
-import uuid
+from pathlib import Path
 from unittest.mock import patch
 
 from mse_mcp import audit, commands
@@ -12,14 +12,12 @@ if os.name == "nt":
     import win32api
     import win32con
     import win32event
-    import win32pipe
-    import win32security
-    from mse_mcp import windows, windows_audit
+    from mse_mcp import windows, server
 
 
 @unittest.skipUnless(os.name == "nt", "Windows native API tests")
 class WindowsTests(unittest.TestCase):
-    def test_privileged_account_rejected(self):
+    def test_privileged_account_detection(self):
         for user, groups, expected in (
                 (windows.SYSTEM, set(), True),
                 ("S-1-5-21-1-2-3-1001", {windows.ADMIN}, True),
@@ -27,57 +25,19 @@ class WindowsTests(unittest.TestCase):
             with patch.object(windows, "identity", return_value=(user, groups)):
                 self.assertEqual(windows.privileged(), expected)
 
-    def test_missing_collector(self):
-        with self.assertRaises(OSError):
-            windows_audit.send(b"{}", r"\\.\pipe\mse-mcp-test-" + uuid.uuid4().hex)
-
-    def _pipe(self, name, owner, aces):
-        return win32pipe.CreateNamedPipe(
-            name, win32pipe.PIPE_ACCESS_DUPLEX | win32con.FILE_FLAG_OVERLAPPED | 0x00080000,
-            win32pipe.PIPE_TYPE_BYTE | win32pipe.PIPE_READMODE_BYTE | 0x00000008,
-            1, 4096, 4096, 5000, windows.security_attributes(owner, aces))
-
-    def test_unprivileged_pipe_owner_rejected(self):
-        user, _ = windows.identity()
-        if user in (windows.ADMIN, windows.SYSTEM):
-            self.skipTest("requires a user SID")
-        path = r"\\.\pipe\mse-mcp-test-" + uuid.uuid4().hex
-        with windows.closing(self._pipe(path, user, windows.private_aces(user))):
-            with self.assertRaises(PermissionError):
-                windows_audit.send(b"{}", path)
-
-    def test_pipe_protocol_and_peer(self):
-        if not win32security.CheckTokenMembership(
-                None, win32security.ConvertStringSidToSid(windows.ADMIN)):
-            self.skipTest("administrator-owned pipe test requires elevation")
-        user, _ = windows.identity()
-        if user in (windows.ADMIN, windows.SYSTEM):
-            self.skipTest("requires a user SID")
-        path = r"\\.\pipe\mse-mcp-test-" + uuid.uuid4().hex
-        received = []
-        errors = []
-        with windows.closing(self._pipe(path, windows.ADMIN, windows_audit.pipe_aces(user))) as handle:
-            def server():
-                try:
-                    windows_audit._overlapped(
-                        handle, lambda ov: win32pipe.ConnectNamedPipe(handle, ov) or 0)
-                    length, = struct.unpack("!I", windows_audit._read(handle, 4))
-                    received.append(windows_audit._peer(handle)[0])
-                    received.append(win32pipe.GetNamedPipeClientProcessId(handle))
-                    received.append(windows_audit._read(handle, length))
-                    windows_audit._write(handle, b"\x01")
-                    received.append(windows_audit._read(handle, 1))
-                except BaseException as exc:
-                    errors.append(exc)
-            thread = threading.Thread(target=server)
-            thread.start()
-            try:
-                windows_audit.send(b'{"event":"test"}', path)
-            finally:
-                thread.join(12)
-            self.assertFalse(thread.is_alive())
-            self.assertEqual(errors, [])
-            self.assertEqual(received, [user, os.getpid(), b'{"event":"test"}', b"\x01"])
+    def test_server_uses_local_audit_without_privilege_restriction(self):
+        with tempfile.TemporaryDirectory() as temporary, \
+             patch.dict(os.environ, {"XDG_STATE_HOME": temporary}), \
+             patch.object(audit, "_PROTECTED", False), \
+             patch.object(windows, "privileged", side_effect=AssertionError("unexpected privilege check")), \
+             patch.object(audit, "enable_protected_sink", side_effect=AssertionError("unexpected collector")), \
+             patch.object(server.mcp, "run") as run:
+            server.main()
+            run.assert_called_once_with(transport="stdio")
+            logs = list((Path(temporary) / "mse-mcp" / "audit").glob("*.jsonl"))
+            self.assertEqual(len(logs), 1)
+            events = [json.loads(line)["event"] for line in logs[0].read_text().splitlines()]
+            self.assertEqual(events, ["server.start", "server.stop"])
 
     def test_timeout_terminates_descendants(self):
         command = (

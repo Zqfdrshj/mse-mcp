@@ -51,6 +51,7 @@ class ProtectedAuditTests(unittest.TestCase):
                 self.assertEqual(record["peer_uid"], os.getuid())
                 self.assertEqual(record["peer_pid"], os.getpid())
 
+    @unittest.skipIf(os.name == "nt", "Linux protected audit collector")
     def test_protected_mode_has_no_local_fallback(self):
         with patch.object(audit, "_PROTECTED", True), \
              patch.object(audit, "_send_protected", side_effect=OSError("unavailable")), \
