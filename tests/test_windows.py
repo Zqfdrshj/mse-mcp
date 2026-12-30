@@ -4,7 +4,6 @@ import threading
 import unittest
 import uuid
 from unittest.mock import patch
-from contextlib import closing
 
 from mse_mcp import audit, commands
 
@@ -43,7 +42,7 @@ class WindowsTests(unittest.TestCase):
         if user in (windows.ADMIN, windows.SYSTEM):
             self.skipTest("requires a user SID")
         path = r"\\.\pipe\mse-mcp-test-" + uuid.uuid4().hex
-        with closing(self._pipe(path, user, windows.private_aces(user))):
+        with windows.closing(self._pipe(path, user, windows.private_aces(user))):
             with self.assertRaises(PermissionError):
                 windows_audit.send(b"{}", path)
 
@@ -57,7 +56,7 @@ class WindowsTests(unittest.TestCase):
         path = r"\\.\pipe\mse-mcp-test-" + uuid.uuid4().hex
         received = []
         errors = []
-        with closing(self._pipe(path, windows.ADMIN, windows_audit.pipe_aces(user))) as handle:
+        with windows.closing(self._pipe(path, windows.ADMIN, windows_audit.pipe_aces(user))) as handle:
             def server():
                 try:
                     windows_audit._overlapped(
@@ -94,7 +93,7 @@ class WindowsTests(unittest.TestCase):
         except pywintypes.error as exc:
             self.assertEqual(exc.winerror, 87)
         else:
-            with closing(handle):
+            with windows.closing(handle):
                 self.assertEqual(win32event.WaitForSingleObject(handle, 5000),
                                  win32event.WAIT_OBJECT_0)
 

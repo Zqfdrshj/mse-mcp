@@ -8,7 +8,6 @@ import struct
 import sys
 import time
 from pathlib import Path
-from contextlib import closing
 
 import pywintypes
 import win32api
@@ -37,7 +36,7 @@ def pipe_aces(client):
 
 def _overlapped(handle, operation, timeout=TIMEOUT):
     overlap = pywintypes.OVERLAPPED()
-    with closing(win32event.CreateEvent(None, True, False, None)) as event:
+    with windows.closing(win32event.CreateEvent(None, True, False, None)) as event:
         overlap.hEvent = event
         result = operation(overlap)
         if result == CONNECTED:
@@ -96,7 +95,7 @@ def send(line, path=PIPE):
                 if exc.winerror != 231 or time.monotonic() >= deadline:
                     raise
                 win32pipe.WaitNamedPipe(path, max(1, int((deadline - time.monotonic()) * 1000)))
-        with closing(handle):
+        with windows.closing(handle):
             descriptor = win32security.GetSecurityInfo(
                 handle, win32security.SE_FILE_OBJECT, windows.SECURITY_INFO)
             windows.verify_security(descriptor, windows.ADMIN, pipe_aces(client))
@@ -111,7 +110,7 @@ def send(line, path=PIPE):
 def _peer(handle):
     win32security.ImpersonateNamedPipeClient(handle)
     try:
-        with closing(win32security.OpenThreadToken(win32api.GetCurrentThread(),
+        with windows.closing(win32security.OpenThreadToken(win32api.GetCurrentThread(),
                                                   win32con.TOKEN_QUERY, True)) as token:
             return windows.token_identity(token)
     finally:
@@ -169,7 +168,7 @@ def main():
     logs = windows.private_directory(root / "mse-mcp-audit", windows.ADMIN)
     attributes = windows.security_attributes(windows.ADMIN, pipe_aces(allowed))
     # FIRST_PIPE_INSTANCE rejects squatting; remote clients are prohibited.
-    with closing(win32pipe.CreateNamedPipe(
+    with windows.closing(win32pipe.CreateNamedPipe(
             PIPE, win32pipe.PIPE_ACCESS_DUPLEX | win32con.FILE_FLAG_OVERLAPPED | 0x00080000,
             win32pipe.PIPE_TYPE_BYTE | win32pipe.PIPE_READMODE_BYTE | 0x00000008,
             1, MAX_RECORD + 4, MAX_RECORD + 4, 5000, attributes)) as handle:

@@ -8,8 +8,9 @@ import stat
 import subprocess
 import threading
 from pathlib import Path
-from contextlib import closing
+from contextlib import contextmanager
 
+import ntsecuritycon
 import pywintypes
 import win32api
 import win32con
@@ -24,6 +25,14 @@ SECURITY_INFO = (win32security.OWNER_SECURITY_INFORMATION |
                  win32security.DACL_SECURITY_INFORMATION)
 FULL_ACCESS = 0x1F01FF
 _SPAWN_LOCK = threading.Lock()
+
+
+@contextmanager
+def closing(handle):
+    try:
+        yield handle
+    finally:
+        handle.Close()
 
 
 def sid_string(sid):
@@ -93,7 +102,7 @@ def private_directory(path, owner):
         if exc.winerror != 183:
             raise OSError("cannot create private Windows directory") from exc
     with closing(win32file.CreateFile(
-            str(path), win32con.READ_CONTROL | win32con.FILE_READ_ATTRIBUTES,
+            str(path), win32con.READ_CONTROL | ntsecuritycon.FILE_READ_ATTRIBUTES,
             win32con.FILE_SHARE_READ | win32con.FILE_SHARE_WRITE,
             None, win32con.OPEN_EXISTING,
             win32con.FILE_FLAG_BACKUP_SEMANTICS | win32con.FILE_FLAG_OPEN_REPARSE_POINT,
@@ -114,7 +123,7 @@ def private_append(directory, filename, data, owner):
     # Open only the object itself, never a reparse target; keep it non-shareable
     # for writes/deletion while verifying and flushing the record.
     with closing(win32file.CreateFile(
-            str(path), win32con.GENERIC_WRITE | win32con.READ_CONTROL | win32con.FILE_READ_ATTRIBUTES,
+            str(path), win32con.GENERIC_WRITE | win32con.READ_CONTROL | ntsecuritycon.FILE_READ_ATTRIBUTES,
             win32con.FILE_SHARE_READ, security_attributes(owner, aces),
             win32con.OPEN_ALWAYS, win32con.FILE_FLAG_OPEN_REPARSE_POINT, None)) as handle:
         info = win32file.GetFileInformationByHandle(handle)
@@ -148,7 +157,7 @@ class JobProcess:
     def __init__(self, command, cwd, stdout, stderr, env):
         self._lock = threading.Lock()
         self._process = None
-        self._job = win32job.CreateJobObject(None, None)
+        self._job = win32job.CreateJobObject(None, "")
         self.returncode = None
         try:
             limits = win32job.QueryInformationJobObject(
