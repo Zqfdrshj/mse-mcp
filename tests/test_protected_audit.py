@@ -7,9 +7,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from mse_mcp import audit, audit_collector
+from mse_mcp import audit
+
+if os.name != "nt":
+    from mse_mcp import audit_collector
 
 class ProtectedAuditTests(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", "Linux peer credentials")
     def test_runtime_mode_with_restrictive_umask(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp) / "runtime"
@@ -21,6 +25,7 @@ class ProtectedAuditTests(unittest.TestCase):
             finally:
                 os.umask(previous)
 
+    @unittest.skipIf(os.name == "nt", "Linux peer credentials")
     def test_durable_acknowledgement(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "socket"
@@ -54,6 +59,7 @@ class ProtectedAuditTests(unittest.TestCase):
                 audit.emit("test")
             local.assert_not_called()
 
+    @unittest.skipIf(os.name == "nt", "Linux peer credentials")
     def test_wrong_peer_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = str(Path(tmp) / "socket")

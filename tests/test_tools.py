@@ -6,7 +6,10 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 
-from mse_mcp import commands, filesystem
+from mse_mcp import audit, commands, filesystem
+
+if os.name == "nt":
+    from mse_mcp import windows
 
 
 class FilesystemTests(unittest.TestCase):
@@ -27,16 +30,33 @@ class FilesystemTests(unittest.TestCase):
 
 
 class ProcessTests(unittest.TestCase):
+    def setUp(self):
+        state = tempfile.TemporaryDirectory()
+        self.addCleanup(state.cleanup)
+        env = patch.dict(os.environ, {"XDG_STATE_HOME": state.name})
+        env.start()
+        self.addCleanup(env.stop)
+        # Process tests do not need a privileged production collector.
+        emit = patch.object(audit, "emit")
+        emit.start()
+        self.addCleanup(emit.stop)
+
     def test_sync_and_async_processes(self):
         with tempfile.TemporaryDirectory() as temporary:
-            result = commands.execute_command("printf hello; printf error >&2", cwd=temporary)
+            command = ("[Console]::Write('hello'); [Console]::Error.Write('error')"
+                       if os.name == "nt" else "printf hello; printf error >&2")
+            result = commands.execute_command(command, cwd=temporary)
             self.assertEqual(result["exit_code"], 0)
             self.assertEqual(result["stdout"], "hello")
             self.assertEqual(result["stderr"], "error")
             with patch.dict(os.environ, {"XDG_STATE_HOME": temporary}):
-                job = commands.start_process("printf started", cwd=temporary)
-            self.assertEqual((Path(temporary) / "mse-mcp/jobs").stat().st_mode & 0o777, 0o700)
-            for _ in range(100):
+                job = commands.start_process("[Console]::Write('started')" if os.name == "nt" else "printf started", cwd=temporary)
+            if os.name == "nt":
+                owner, _ = windows.identity()
+                windows.private_directory(Path(temporary) / "mse-mcp/jobs", owner)
+            else:
+                self.assertEqual((Path(temporary) / "mse-mcp/jobs").stat().st_mode & 0o777, 0o700)
+            for _ in range(1000):
                 result = commands.read_process(job["job_id"])
                 if not result["running"]:
                     break
@@ -55,9 +75,11 @@ class ProcessTests(unittest.TestCase):
                                          "CLOUDFLARED_TUNNEL_TOKEN": "dummy",
                                          "XDG_STATE_HOME": temporary}):
                 command = 'if read -r line; then exit 1; fi; test -z "$CONTROL_PLANE_API_KEY$OPENAI_API_KEY$OPENAI_ADMIN_KEY$CLOUDFLARED_TUNNEL_TOKEN"'
+                if os.name == "nt":
+                    command = 'if ($null -ne [Console]::ReadLine()) { exit 1 }; if ($env:CONTROL_PLANE_API_KEY -or $env:OPENAI_API_KEY -or $env:OPENAI_ADMIN_KEY -or $env:CLOUDFLARED_TUNNEL_TOKEN) { exit 2 }; exit 0'
                 self.assertEqual(commands.execute_command(command)["exit_code"], 0)
                 job = commands.start_process(command)
-                for _ in range(100):
+                for _ in range(1000):
                     result = commands.read_process(job["job_id"])
                     if not result["running"]:
                         break
@@ -68,11 +90,19 @@ class ProcessTests(unittest.TestCase):
     def test_reject_insecure_job_directory(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary) / "mse-mcp/jobs"
-            directory.mkdir(parents=True, mode=0o755)
-            directory.chmod(0o755)
+            if os.name == "nt":
+                import win32file
+                owner, _ = windows.identity()
+                windows.private_directory(directory.parent, owner)
+                aces = windows.private_aces(owner)
+                aces["S-1-1-0"] = windows.FULL_ACCESS
+                win32file.CreateDirectory(str(directory), windows.security_attributes(owner, aces))
+            else:
+                directory.mkdir(parents=True, mode=0o755)
+                directory.chmod(0o755)
             with patch.dict(os.environ, {"XDG_STATE_HOME": temporary}):
                 with self.assertRaises(PermissionError):
-                    commands.start_process("true")
+                    commands.start_process("exit 0" if os.name == "nt" else "true")
 
 
 if __name__ == "__main__":

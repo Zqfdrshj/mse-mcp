@@ -8,11 +8,14 @@ from mcp.server import MCPServer
 
 from mse_mcp import audit, commands, filesystem
 
+if os.name == "nt":
+    from mse_mcp import windows
+
 mcp = MCPServer(
     "mse-mcp",
     version="0.3.0",
     instructions=("Tools operate on the local machine using the identity of the "
-                  "dedicated non-root mse-mcp process. Unix permissions apply. "
+                  "dedicated unprivileged mse-mcp process. Operating-system permissions apply. "
                   "Use start_process/read_process for commands lasting more than 100 seconds. "
                   "Read and edit files in place and inspect results after mutations."),
 )
@@ -21,7 +24,13 @@ mcp = MCPServer(
 @mcp.tool()
 @audit.audited
 def system_info() -> dict:
-    """Show the actual machine, UID, GID and shell backing these tools."""
+    """Show the actual machine, operating-system identity and shell backing these tools."""
+    if os.name == "nt":
+        sid, _ = windows.identity()
+        return {"hostname": platform.node(), "kernel": platform.release(),
+                "python": sys.version.split()[0], "uid": None, "gid": None,
+                "sid": sid, "is_root": False, "is_admin": windows.privileged(),
+                "cwd": os.getcwd(), "shell": commands._shell()}
     return {"hostname": platform.node(), "kernel": platform.release(),
             "python": sys.version.split()[0], "uid": os.geteuid(),
             "gid": os.getegid(), "is_root": os.geteuid() == 0,
@@ -53,7 +62,7 @@ def read_process(job_id: str, offset: int = 0, max_bytes: int = 131072) -> dict:
 @mcp.tool()
 @audit.audited
 def terminate_process(job_id: str, force: bool = False) -> dict:
-    """Terminate a managed job and its subprocess group; force uses SIGKILL."""
+    """Terminate a managed job and its subprocess group; on Unix force uses SIGKILL; Windows terminates the job."""
     return commands.terminate_process(job_id, force)
 
 
@@ -75,7 +84,7 @@ def read_file(path: str, offset: int = 0, max_bytes: int = 131072) -> dict:
 @audit.audited
 def write_file(path: str, content: str, append: bool = False,
                create_parents: bool = False) -> dict:
-    """Create, overwrite or append a UTF-8 file, subject to Unix permissions."""
+    """Create, overwrite or append a UTF-8 file, subject to operating-system permissions."""
     return filesystem.write_file(path, content, append, create_parents)
 
 
@@ -83,7 +92,7 @@ def write_file(path: str, content: str, append: bool = False,
 @audit.audited
 def write_file_base64(path: str, content_base64: str, append: bool = False,
                       create_parents: bool = False) -> dict:
-    """Create, overwrite or append binary content from base64, subject to Unix permissions."""
+    """Create, overwrite or append binary content from base64, subject to operating-system permissions."""
     return filesystem.write_file_base64(path, content_base64, append, create_parents)
 
 
@@ -102,9 +111,13 @@ def path_info(path: str) -> dict:
 
 
 def main() -> None:
-    if os.getuid() == 0 or os.geteuid() == 0:
-        raise SystemExit("mse-mcp refuses to run as root")
-    os.umask(0o077)
+    if os.name == "nt":
+        if windows.privileged():
+            raise SystemExit("mse-mcp requires a dedicated standard Windows account, not an administrator")
+    else:
+        if os.getuid() == 0 or os.geteuid() == 0:
+            raise SystemExit("mse-mcp refuses to run as root")
+        os.umask(0o077)
     for name in commands._SECRET_ENV:
         os.environ.pop(name, None)
     audit.enable_protected_sink()

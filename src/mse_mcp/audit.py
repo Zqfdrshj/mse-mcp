@@ -16,6 +16,9 @@ import time
 import uuid
 from pathlib import Path
 
+if os.name == "nt":
+    from mse_mcp import windows, windows_audit
+
 _SESSION = uuid.uuid4().hex
 _CALL = contextvars.ContextVar("audit_call", default=None)
 _LOCK = threading.Lock()
@@ -32,11 +35,15 @@ _RESULT = frozenset(("pid", "job_id", "started_at", "exit_code", "timed_out",
                      "total_bytes", "more_output", "size", "truncated",
                      "encoding", "bytes_written", "append", "signal", "forgotten",
                      "stdout_truncated", "stderr_truncated", "total", "uid",
-                     "gid", "is_root", "mode", "mtime", "is_symlink", "hostname",
+                     "gid", "sid", "owner_sid", "is_admin", "is_root", "mode", "mtime", "is_symlink", "hostname",
                      "kernel", "python", "shell", "path", "cwd"))
 _PAYLOAD = frozenset(("content", "content_base64", "stdout", "stderr", "output"))
 
 def _directory():
+    if os.name == "nt":
+        owner, _ = windows.identity()
+        parent = windows.private_directory(windows.state_directory() / "mse-mcp", owner)
+        return windows.private_directory(parent / "audit", owner)
     state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
     if not state.is_absolute():
         state = Path.home() / ".local/state"
@@ -80,6 +87,10 @@ def _result(value):
     return data
 
 def _append(directory, filename, line):
+    if os.name == "nt":
+        owner, _ = windows.identity()
+        windows.private_append(directory, filename, line, owner)
+        return
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
     dfd = os.open(directory, flags)
     try:
@@ -106,6 +117,13 @@ def _append(directory, filename, line):
     finally:
         os.close(dfd)
 
+def _identity_fields():
+    if os.name == "nt":
+        sid, _ = windows.identity()
+        return {"sid": sid, "uid": None, "euid": None, "gid": None}
+    return {"uid": os.getuid(), "euid": os.geteuid(), "gid": os.getgid()}
+
+
 def emit(event, *, call_id=None, **fields):
     global _SEQUENCE, _PREVIOUS
     with _LOCK:
@@ -113,7 +131,7 @@ def emit(event, *, call_id=None, **fields):
         record = {"schema": 1, "timestamp": now.isoformat(timespec="microseconds"),
                   "monotonic_ns": time.monotonic_ns(), "session": _SESSION,
                   "sequence": _SEQUENCE + 1, "pid": os.getpid(), "ppid": os.getppid(),
-                  "uid": os.getuid(), "euid": os.geteuid(), "gid": os.getgid(),
+                  **_identity_fields(),
                   "call_id": call_id if call_id is not None else _CALL.get(),
                   "event": event, "previous_sha256": _PREVIOUS, **fields}
         canonical = json.dumps(record, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
@@ -164,6 +182,9 @@ def enable_protected_sink():
     _PROTECTED = True
 
 def _send_protected(line, path="/run/mse-mcp-audit/submit.sock", expected_uid=0):
+    if os.name == "nt":
+        windows_audit.send(line)
+        return
     if not 0 < len(line) <= 262144:
         raise ValueError("audit record too large")
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:

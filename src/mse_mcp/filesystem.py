@@ -1,9 +1,13 @@
-"""Filesystem helpers; access follows the process Unix permissions."""
+"""Filesystem helpers; access follows the process operating-system permissions."""
 
 import base64
 import os
 import stat
 from pathlib import Path
+
+if os.name == "nt":
+    import win32security
+    from mse_mcp import windows
 
 
 def _path(path: str) -> Path:
@@ -70,7 +74,7 @@ def list_directory(path: str, offset: int = 0, max_entries: int = 200) -> dict:
                 "directory" if stat.S_ISDIR(info.st_mode) else
                 "file" if stat.S_ISREG(info.st_mode) else "other")
         entries.append({"name": name, "type": kind, "size": info.st_size,
-                        "mode": oct(stat.S_IMODE(info.st_mode))})
+                        "mode": None if os.name == "nt" else oct(stat.S_IMODE(info.st_mode))})
     return {"path": str(target), "total": len(names), "offset": offset,
             "next_offset": offset + len(entries), "entries": entries,
             "truncated": offset + len(entries) < len(names)}
@@ -80,6 +84,17 @@ def path_info(path: str) -> dict:
     """Inspect one filesystem path without following symlinks."""
     target = _path(path)
     info = target.lstat()
+    if os.name == "nt":
+        owner = None
+        reparse = bool(info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+        if not reparse:
+            descriptor = win32security.GetNamedSecurityInfo(
+                str(target), win32security.SE_FILE_OBJECT, win32security.OWNER_SECURITY_INFORMATION)
+            owner = windows.sid_string(descriptor.GetSecurityDescriptorOwner())
+        return {"path": str(target), "mode": None, "uid": None, "gid": None,
+                "owner_sid": owner, "size": info.st_size, "mtime": info.st_mtime,
+                "is_symlink": stat.S_ISLNK(info.st_mode), "is_reparse_point": reparse,
+                "link_target": os.readlink(target) if stat.S_ISLNK(info.st_mode) else None}
     return {"path": str(target), "mode": oct(info.st_mode), "uid": info.st_uid,
             "gid": info.st_gid, "size": info.st_size, "mtime": info.st_mtime,
             "is_symlink": stat.S_ISLNK(info.st_mode),

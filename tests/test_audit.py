@@ -8,6 +8,10 @@ from unittest.mock import patch
 
 from mse_mcp import audit
 
+if os.name == "nt":
+    from mse_mcp import windows
+    import win32security
+
 class AuditTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -62,9 +66,17 @@ class AuditTests(unittest.TestCase):
     def test_private_file(self):
         audit.emit("test")
         file = next(Path(self.tmp.name).rglob("*.jsonl"))
-        self.assertEqual(file.stat().st_mode & 0o777, 0o600)
-        self.assertEqual(file.parent.stat().st_mode & 0o777, 0o700)
+        if os.name == "nt":
+            owner, _ = windows.identity()
+            for path in (file, file.parent):
+                descriptor = win32security.GetNamedSecurityInfo(
+                    str(path), win32security.SE_FILE_OBJECT, windows.SECURITY_INFO)
+                windows.verify_security(descriptor, owner, windows.private_aces(owner))
+        else:
+            self.assertEqual(file.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(file.parent.stat().st_mode & 0o777, 0o700)
 
+    @unittest.skipIf(os.name == "nt", "Windows symlink creation may require privileges")
     def test_symlink_rejected(self):
         directory = audit._directory()
         target = Path(self.tmp.name) / "target"
@@ -73,6 +85,17 @@ class AuditTests(unittest.TestCase):
         with self.assertRaises(OSError):
             audit._append(directory, "bad.jsonl", b"bad")
         self.assertEqual(target.read_text(), "unchanged")
+
+    @unittest.skipUnless(os.name == "nt", "Windows ACL and hardlink test")
+    def test_windows_hardlink_rejected(self):
+        directory = audit._directory()
+        target = Path(self.tmp.name) / "target"
+        target.write_text("unchanged")
+        os.link(target, directory / "bad.jsonl")
+        with self.assertRaises(PermissionError):
+            audit._append(directory, "bad.jsonl", b"bad")
+        self.assertEqual(target.read_text(), "unchanged")
+
 
 if __name__ == "__main__":
     unittest.main()

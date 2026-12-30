@@ -2,7 +2,7 @@
 
 Non-root MCP tools for a dedicated development account, using the official OpenAI Secure MCP Tunnel. The server uses STDIO; it opens no listening port. The tunnel client owns the outbound HTTPS connection.
 
-## Install
+## Linux installation
 
 Use a dedicated Unix account without sudo, privileged groups, or access to unrelated services or secrets. Install Python 3.11+, its venv support, and Git using the system package manager if needed. All commands below run as the dedicated non-root account.
 
@@ -18,7 +18,7 @@ Use normal Git authentication to clone the private repository; do not store pers
 
 Install the official tunnel-client for your platform from https://github.com/openai/tunnel-client/releases/latest . Create a tunnel at https://platform.openai.com/settings/organization/tunnels and a restricted runtime key with Tunnels Read + Use. Never use an administrator key for the runtime. Do not paste keys into chat or Git.
 
-## Tunnel setup
+## Linux tunnel setup
 
 The original STDIO integration is retained. Run from the repository directory. Set TUNNEL_ID locally to your assigned tunnel ID. Configure the official client to use a restricted runtime key through its supported secret-reference mechanism.
 
@@ -124,3 +124,80 @@ kernel/transport auditing and off-host backups for stronger guarantees. The
 collector does not receive tunnel-client transport logs; preserve those
 separately. Existing account-owned logs are not retroactively authenticated.
 Monitor log disk usage; the collector does not automatically delete records.
+
+## Windows 10 / 11 (native)
+
+Use 64-bit CPython 3.11+, Git, NTFS and the official Windows tunnel-client.
+The Windows dependency pywin32 is installed automatically. Reuse the existing
+tunnel ID and restricted runtime key; stop the old client first.
+The MCP server must run under a dedicated standard Windows user (e.g. chatgpt).
+Administrator membership, even with a UAC-filtered token, is rejected.
+
+### 1. Install and start the independent collector
+
+In an elevated PowerShell, create the dedicated account if absent:
+```powershell
+New-LocalUser -Name "chatgpt" -Password (Read-Host "Account password" -AsSecureString)
+```
+
+Use an administrator-controlled Python installation, Git executable and a
+separate verified checkout in a directory writable only by administrators.
+Never execute the privileged collector from a checkout or environment writable
+by the MCP account. In the elevated PowerShell:
+```powershell
+$collector = Join-Path $env:ProgramFiles "mse-mcp-audit"
+git clone --branch wip https://github.com/Zqfdrshj/mse-mcp.git $collector
+py -3 -m venv "$collector\.venv"
+& "$collector\.venv\Scripts\python.exe" -m pip install $collector
+& "$collector\.venv\Scripts\mse-mcp-audit-windows.exe" --account "$env:COMPUTERNAME\chatgpt"
+```
+
+Keep that process running. The collector accepts only the configured
+non-administrator SID on a local named pipe, verifies the client token,
+and acknowledges records only after FlushFileBuffers. The pipe and audit
+directory are owned by Administrators; the MCP account has no log access.
+The pipe excludes remote clients and grants the client no right to create
+server instances. The MCP server refuses to run without this collector.
+An administrator can inspect daily UTC JSONL files in
+%ProgramData%\mse-mcp-audit. Windows flushes each file before acknowledging;
+the POSIX directory-fsync guarantee does not apply on Windows.
+
+### 2. Install mse-mcp under the standard account
+
+Open a PowerShell as the dedicated standard account (sign in or use runas).
+Do not use the elevated collector terminal.
+```powershell
+Set-Location $HOME
+git clone --branch wip https://github.com/Zqfdrshj/mse-mcp.git
+Set-Location mse-mcp
+py -3 -m venv .venv
+& .\.venv\Scripts\python.exe -m pip install -e .
+$env:PYTHONPATH = "src"
+& .\.venv\Scripts\python.exe -m unittest discover -s tests -v
+Remove-Item Env:PYTHONPATH
+```
+
+### 3. Start the existing tunnel
+
+Install the official Windows tunnel-client executable in a trusted location
+on PATH, set CONTROL_PLANE_API_KEY to the existing restricted runtime key
+locally, then run:
+```powershell
+$env:TUNNEL_ID = "YOUR_EXISTING_TUNNEL_ID"
+tunnel-client run --control-plane.tunnel-id $env:TUNNEL_ID --mcp.command "command=$PWD\.venv\Scripts\mse-mcp.exe,channel=main"
+```
+
+If the checkout path contains spaces, quote the executable inside the command
+mapping according to the installed tunnel-client version. First call system_info
+and verify the machine, SID and is_admin=false. No new tunnel or plugin is needed.
+
+Windows commands use Windows PowerShell with no profile, disconnected stdin,
+and a native Job Object. Both terminate modes force termination on Windows;
+closing the job also terminates surviving descendants. Linux retains the
+original SIGTERM/SIGKILL behavior. A Windows filesystem result uses null for
+Unix-only mode/UID/GID, and path_info reports the owner SID for ordinary paths.
+Job output and standalone library test audit logs are in the user's local
+application data directory (or XDG_STATE_HOME if explicitly set). Production
+audit records always use the independent collector. The runtime key is still
+accessible to arbitrary commands under the same Windows account; an independent
+credential boundary is needed if this must be prevented.
