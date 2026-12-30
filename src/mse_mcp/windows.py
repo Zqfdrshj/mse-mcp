@@ -24,6 +24,9 @@ SYSTEM = "S-1-5-18"
 SECURITY_INFO = (win32security.OWNER_SECURITY_INFORMATION |
                  win32security.DACL_SECURITY_INFORMATION)
 FULL_ACCESS = 0x1F01FF
+# CreateFileW flags from the Windows SDK; pywin32 does not export all of them.
+FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000
+FILE_FLAG_BACKUP_SEMANTICS = 0x02000000
 _SPAWN_LOCK = threading.Lock()
 
 
@@ -105,7 +108,7 @@ def private_directory(path, owner):
             str(path), win32con.READ_CONTROL | ntsecuritycon.FILE_READ_ATTRIBUTES,
             win32con.FILE_SHARE_READ | win32con.FILE_SHARE_WRITE,
             None, win32con.OPEN_EXISTING,
-            win32con.FILE_FLAG_BACKUP_SEMANTICS | win32con.FILE_FLAG_OPEN_REPARSE_POINT,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
             None)) as handle:
         attributes = win32file.GetFileInformationByHandle(handle)[0]
         if (not attributes & stat.FILE_ATTRIBUTE_DIRECTORY
@@ -125,7 +128,7 @@ def private_append(directory, filename, data, owner):
     with closing(win32file.CreateFile(
             str(path), win32con.GENERIC_WRITE | win32con.READ_CONTROL | ntsecuritycon.FILE_READ_ATTRIBUTES,
             win32con.FILE_SHARE_READ, security_attributes(owner, aces),
-            win32con.OPEN_ALWAYS, win32con.FILE_FLAG_OPEN_REPARSE_POINT, None)) as handle:
+            win32con.OPEN_ALWAYS, FILE_FLAG_OPEN_REPARSE_POINT, None)) as handle:
         info = win32file.GetFileInformationByHandle(handle)
         if (info[0] & (stat.FILE_ATTRIBUTE_REPARSE_POINT | stat.FILE_ATTRIBUTE_DIRECTORY)
                 or info[7] != 1):
@@ -133,7 +136,7 @@ def private_append(directory, filename, data, owner):
         descriptor = win32security.GetSecurityInfo(
             handle, win32security.SE_FILE_OBJECT, SECURITY_INFO)
         verify_security(descriptor, owner, aces)
-        win32file.SetFilePointer(handle, 0, win32con.FILE_END)
+        win32file.SetFilePointer(handle, 0, os.SEEK_END)
         _, count = win32file.WriteFile(handle, data)
         if count != len(data):
             raise OSError("short Windows audit write")
