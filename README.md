@@ -20,23 +20,17 @@ Install the official tunnel-client for your platform from https://github.com/ope
 
 ## Linux tunnel setup
 
-The original STDIO integration is retained. Run from the repository directory. Set TUNNEL_ID locally to your assigned tunnel ID. Configure the official client to use a restricted runtime key through its supported secret-reference mechanism.
+Start the Linux tunnel directly from the mse-mcp repository directory, as the dedicated non-root account. No tunnel-client profile or `tunnel-client init` is required. The following is the complete Linux tunnel startup command block; replace the placeholders with your existing restricted runtime key and tunnel ID.
 
 ```sh
-tunnel-client init \
-  --sample sample_mcp_stdio_local \
-  --profile mse-mcp \
-  --tunnel-id "$TUNNEL_ID" \
-  --mcp-command "$PWD/.venv/bin/mse-mcp"
+export CONTROL_PLANE_API_KEY="YOUR_EXISTING_RUNTIME_KEY"
+export CONTROL_PLANE_TUNNEL_ID="YOUR_EXISTING_TUNNEL_ID"
+tunnel-client run --mcp.command "command=$PWD/.venv/bin/mse-mcp,channel=main"
 ```
+
+The tunnel client starts mse-mcp itself. Do not start a separate MCP process. On Linux, use the `.venv/bin/mse-mcp` executable, not the Windows executable.
 
 Before activating the tunnel on a shared server, arrange a credential boundary: the tunnel-client and the MCP command must have distinct security identities if the runtime key must be inaccessible to MCP tools. A single UID cannot protect the client's key from arbitrary commands or filesystem access under that same UID. The direct STDIO command above is for an isolated test account with no other secrets, and only if you accept that the restricted runtime key is accessible to that account. Production credential isolation requires a separately provisioned transport or launcher; it is not implemented by this package. Do not grant the MCP account sudo or add a privileged launcher controlled by the MCP account.
-
-With the selected runtime credentials configured locally, verify the official client:
-```sh
-tunnel-client doctor --profile mse-mcp --explain
-tunnel-client run --profile mse-mcp
-```
 
 Keep the client running. Its local health interface should report readiness and MCP discovery (/health/mcp). In ChatGPT, add a custom MCP server using the Tunnel option if it is available for the workspace, select the same tunnel ID, and keep client-side approval controls enabled. First call system_info and verify the expected hostname and is_root=false. Do not expose the client's local administration interface publicly.
 
