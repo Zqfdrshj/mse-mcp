@@ -1,6 +1,6 @@
 """Arbitrary shell execution and durable output for long-running commands.
 
-Commands run with the dedicated non-root account and its operating-system permissions.
+Commands run with the server account and its operating-system permissions.
 """
 
 import os
@@ -14,7 +14,6 @@ import time
 import uuid
 from pathlib import Path
 
-from mse_mcp import audit
 
 if os.name == "nt":
     from mse_mcp import windows
@@ -86,13 +85,6 @@ def execute_command(command: str, cwd: str | None = None, timeout_seconds: int =
     started = time.monotonic()
     with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
         proc = _spawn(command, cwd, stdout, stderr)
-        try:
-            audit.emit("process.spawn", child_pid=proc.pid, mode="execute")
-        except BaseException:
-            if proc.poll() is None:
-                _terminate(proc)
-            proc.wait()
-            raise
         timed_out = False
         try:
             proc.wait(timeout=timeout_seconds)
@@ -100,8 +92,6 @@ def execute_command(command: str, cwd: str | None = None, timeout_seconds: int =
             timed_out = True
             _terminate(proc)
             proc.wait()
-        audit.emit("process.exit", child_pid=proc.pid, exit_code=proc.returncode,
-                   timed_out=timed_out, mode="execute")
         stdout_text, stdout_truncated = _tail(stdout, max_output_bytes)
         stderr_text, stderr_truncated = _tail(stderr, max_output_bytes)
     return {"exit_code": proc.returncode, "timed_out": timed_out,
@@ -119,24 +109,9 @@ def start_process(command: str, cwd: str | None = None) -> dict:
     with log_file.open("xb") as log:
         proc = _spawn(command, cwd, log, subprocess.STDOUT)
     started = time.time()
-    try:
-        audit.emit("process.spawn", child_pid=proc.pid, job_id=job_id, mode="managed")
-    except BaseException:
-        if proc.poll() is None:
-            _terminate(proc)
-        proc.wait()
-        raise
     with _LOCK:
         _JOBS[job_id] = (proc, log_file, started)
-    def observe_exit():
-        code = proc.wait()
-        try:
-            audit.emit("process.exit", call_id=launch_call_id, child_pid=proc.pid,
-                       job_id=job_id, exit_code=code, mode="managed")
-        except OSError:
-            pass  # emit already reports audit failure on stderr.
-    launch_call_id = audit.call_id()
-    threading.Thread(target=observe_exit, name="mse-mcp-job-audit", daemon=True).start()
+    threading.Thread(target=proc.wait, name="mse-mcp-job-reaper", daemon=True).start()
     return {"job_id": job_id, "pid": proc.pid, "started_at": started}
 
 

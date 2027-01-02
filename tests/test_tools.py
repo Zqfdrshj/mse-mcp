@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 
-from mse_mcp import audit, commands, filesystem
+from mse_mcp import commands, filesystem
 
 if os.name == "nt":
     from mse_mcp import windows
@@ -36,10 +36,6 @@ class ProcessTests(unittest.TestCase):
         env = patch.dict(os.environ, {"XDG_STATE_HOME": state.name})
         env.start()
         self.addCleanup(env.stop)
-        # Process tests do not need a privileged production collector.
-        emit = patch.object(audit, "emit")
-        emit.start()
-        self.addCleanup(emit.stop)
 
     def test_sync_and_async_processes(self):
         with tempfile.TemporaryDirectory() as temporary:

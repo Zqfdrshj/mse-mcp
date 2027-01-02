@@ -1,11 +1,8 @@
 import os
-import json
-import tempfile
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 
-from mse_mcp import audit, commands
+from mse_mcp import commands
 
 if os.name == "nt":
     import pywintypes
@@ -25,27 +22,18 @@ class WindowsTests(unittest.TestCase):
             with patch.object(windows, "identity", return_value=(user, groups)):
                 self.assertEqual(windows.privileged(), expected)
 
-    def test_server_uses_local_audit_without_privilege_restriction(self):
-        with tempfile.TemporaryDirectory() as temporary, \
-             patch.dict(os.environ, {"XDG_STATE_HOME": temporary}), \
-             patch.object(audit, "_PROTECTED", False), \
-             patch.object(windows, "privileged", side_effect=AssertionError("unexpected privilege check")), \
-             patch.object(audit, "enable_protected_sink", side_effect=AssertionError("unexpected collector")), \
+    def test_server_starts_without_privilege_restriction(self):
+        with patch.object(windows, "privileged", side_effect=AssertionError("unexpected privilege check")), \
              patch.object(server.mcp, "run") as run:
             server.main()
             run.assert_called_once_with(transport="stdio")
-            logs = list((Path(temporary) / "mse-mcp" / "audit").glob("*.jsonl"))
-            self.assertEqual(len(logs), 1)
-            events = [json.loads(line)["event"] for line in logs[0].read_text().splitlines()]
-            self.assertEqual(events, ["server.start", "server.stop"])
 
     def test_timeout_terminates_descendants(self):
         command = (
             '$p = Start-Process -FilePath "$env:SystemRoot\\System32\\cmd.exe" '
             "-ArgumentList '/c','ping -n 60 127.0.0.1 >nul' -PassThru; "
             '[Console]::WriteLine($p.Id); Start-Sleep -Seconds 30')
-        with patch.object(audit, "emit"):
-            result = commands.execute_command(command, timeout_seconds=5)
+        result = commands.execute_command(command, timeout_seconds=5)
         self.assertTrue(result["timed_out"], result)
         pid = int(result["stdout"].strip())
         try:

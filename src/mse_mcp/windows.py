@@ -120,29 +120,6 @@ def private_directory(path, owner):
     return path
 
 
-def private_append(directory, filename, data, owner):
-    aces = private_aces(owner)
-    path = directory / filename
-    # Open only the object itself, never a reparse target; keep it non-shareable
-    # for writes/deletion while verifying and flushing the record.
-    with closing(win32file.CreateFile(
-            str(path), win32con.GENERIC_WRITE | win32con.READ_CONTROL | ntsecuritycon.FILE_READ_ATTRIBUTES,
-            win32con.FILE_SHARE_READ, security_attributes(owner, aces),
-            win32con.OPEN_ALWAYS, FILE_FLAG_OPEN_REPARSE_POINT, None)) as handle:
-        info = win32file.GetFileInformationByHandle(handle)
-        if (info[0] & (stat.FILE_ATTRIBUTE_REPARSE_POINT | stat.FILE_ATTRIBUTE_DIRECTORY)
-                or info[7] != 1):
-            raise PermissionError("unsafe Windows audit file")
-        descriptor = win32security.GetSecurityInfo(
-            handle, win32security.SE_FILE_OBJECT, SECURITY_INFO)
-        verify_security(descriptor, owner, aces)
-        win32file.SetFilePointer(handle, 0, os.SEEK_END)
-        _, count = win32file.WriteFile(handle, data)
-        if count != len(data):
-            raise OSError("short Windows audit write")
-        win32file.FlushFileBuffers(handle)
-
-
 def shell():
     return str(Path(win32api.GetSystemDirectory()) / "WindowsPowerShell/v1.0/powershell.exe")
 
